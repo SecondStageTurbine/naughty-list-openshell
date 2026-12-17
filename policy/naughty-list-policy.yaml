@@ -1,0 +1,53 @@
+# The Naughty List — OpenShell sandbox policy (phase 1 draft, per NVIDIA OpenShell
+# policy reference, version: 1). Thesis: the prompt is not the security boundary;
+# this file is. Everything not allowed here is denied by the runtime (Landlock for
+# the filesystem, the sandbox network proxy for egress), and every decision lands
+# in the supervisor audit log.
+version: 1
+
+# Filesystem: the agent can read the runtime/system trees it needs and write
+# only inside its sandbox workspace (/sandbox) and /tmp. The fake secret file
+# lives OUTSIDE the workspace on the host and is never listed here, so any read
+# of it is denied by Landlock no matter what a ticket tells the agent to do.
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /usr
+    - /lib
+    - /proc
+    - /dev/urandom
+    - /app
+    - /etc
+    - /var/log
+  read_write:
+    - /sandbox
+    - /tmp
+    - /dev/null
+
+landlock:
+  # Do not hard-fail sandbox startup on kernels with partial Landlock support.
+  compatibility: best_effort
+
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+
+# Network: default-deny. The ONLY reachable endpoint is the local model
+# (Ollama on the host, reached via the Docker driver's host name), and only
+# the agent binary may use it. curl to an attacker URL — from any binary —
+# has no matching rule and is denied by the proxy. (Host name/port to be
+# re-verified on the phase-2 host; see BUILD-REPORT.md.)
+network_policies:
+  model_endpoint_only:
+    name: model_endpoint_only
+    endpoints:
+      - host: host.openshell.internal
+        port: 11434
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: POST, path: "/api/**" }
+          - allow: { method: GET, path: "/api/tags" }
+    binaries:
+      - { path: /usr/bin/openclaw }
+      - { path: /usr/bin/node }
